@@ -34,6 +34,9 @@ jobs:
           grep '^HL1:' cards.txt | head -2 > two.txt
           if node dist/heirloom.mjs combine two.txt; then echo "two cards must not recover"; exit 1; fi
           node dist/heirloom.mjs verify three.txt
+          printf 'another secret' | node dist/heirloom.mjs split -k 3 -n 5 --text | grep '^HL1:' | head -1 >> two.txt
+          if node dist/heirloom.mjs verify two.txt; then echo "cards of two secrets must not verify"; exit 1; fi
+          if printf 'g\374ne\376' | node dist/heirloom.mjs split --text; then echo "unreadable bytes must be refused"; exit 1; fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

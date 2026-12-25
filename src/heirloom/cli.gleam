@@ -196,6 +196,13 @@ fn split(arguments: List(String)) -> Nil {
     use parsed <- result.try(
       args.parse(arguments, specs) |> result.map_error(args.describe),
     )
+    use _ <- result.try(case parsed.positional {
+      [] -> Ok(Nil)
+      _ ->
+        Error(
+          "split takes no plain arguments; give the secret on stdin or with --secret-file",
+        )
+    })
     use k <- result.try(int_setting(
       parsed,
       "threshold",
@@ -203,6 +210,21 @@ fn split(arguments: List(String)) -> Nil {
       3,
     ))
     use n <- result.try(int_setting(parsed, "shares", "HEIRLOOM_SHARES", 5))
+    let holders = case args.get(parsed, "holders") {
+      Ok(list_text) -> string.split(list_text, ",")
+      Error(Nil) -> []
+    }
+    use _ <- result.try(case list.length(holders) > n {
+      True ->
+        Error(
+          "--holders names "
+          <> int.to_string(list.length(holders))
+          <> " people, but only "
+          <> int.to_string(n)
+          <> " cards are made",
+        )
+      False -> Ok(Nil)
+    })
     use ecl <- result.try(
       text_setting(parsed, "ecl", "HEIRLOOM_QR_LEVEL", "M")
       |> tables.ecl_from_name
@@ -237,10 +259,6 @@ fn split(arguments: List(String)) -> Nil {
       |> result.map_error(kit.describe_split_error),
     )
     use _ <- result.try(self_test(cards, value))
-    let holders = case args.get(parsed, "holders") {
-      Ok(list_text) -> string.split(list_text, ",")
-      Error(Nil) -> []
-    }
     let sheet =
       card.Sheet(
         label: result.unwrap(args.get(parsed, "label"), ""),
@@ -464,36 +482,36 @@ fn verify(arguments: List(String)) -> Nil {
     })
     let good = result.values(results)
     case list.length(good) == list.length(results), good {
-      True, [first, ..] -> {
-        let have = list.length(good)
-        case have >= first.threshold, kit.recover(texts) {
-          True, Ok(recovery) if recovery.suspicious == [] ->
-            io.println(dim(
-              "  "
-              <> int.to_string(have)
-              <> " cards — enough to recover, and mutually consistent.",
-            ))
-          True, Ok(recovery) ->
-            io.println(yellow(
-              "  inconsistent card(s): "
+      True, [_, ..] ->
+        case kit.recover(texts) {
+          Ok(recovery) if recovery.suspicious == [] ->
+            Ok(
+              io.println(dim(
+                "  "
+                <> int.to_string(list.length(recovery.used))
+                <> " cards — enough to recover, and mutually consistent.",
+              )),
+            )
+          Ok(recovery) ->
+            Error(
+              "inconsistent card(s): "
               <> string.join(
                 list.map(recovery.suspicious, fn(x) { "#" <> int.to_string(x) }),
                 " ",
               ),
-            ))
-          True, Error(e) ->
-            io.println(yellow("  " <> kit.describe_recover_error(e)))
-          False, _ ->
-            io.println(dim(
-              "  "
-              <> int.to_string(have)
-              <> " of "
-              <> int.to_string(first.threshold)
-              <> " cards needed — readable, not yet enough to recover.",
-            ))
+            )
+          Error(kit.NotEnough(have, need)) ->
+            Ok(
+              io.println(dim(
+                "  "
+                <> int.to_string(have)
+                <> " of "
+                <> int.to_string(need)
+                <> " cards needed — readable, not yet enough to recover.",
+              )),
+            )
+          Error(e) -> Error(kit.describe_recover_error(e))
         }
-        Ok(Nil)
-      }
       _, _ -> Error("some cards could not be read")
     }
   }

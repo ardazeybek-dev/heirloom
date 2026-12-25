@@ -23,9 +23,23 @@ export function load_dotenv() {
   return undefined;
 }
 
+/**
+ * Turns input bytes into text: UTF-8, or UTF-16 with a byte order mark as
+ * written by PowerShell's `>`. Anything else is an error. Replacing unreadable
+ * bytes, as `toString("utf8")` does, would put a damaged secret on the cards.
+ */
+export function decode_text(bytes, name) {
+  const utf16 = { fffe: "utf-16le", feff: "utf-16be" }[bytes.subarray(0, 2).toString("hex")];
+  try {
+    return new Ok(new TextDecoder(utf16 ?? "utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return new Error(`${name} is not UTF-8 text; save it as UTF-8 and try again`);
+  }
+}
+
 export function read_stdin() {
   try {
-    return new Ok(fs.readFileSync(0, "utf8"));
+    return decode_text(fs.readFileSync(0), "the input");
   } catch (e) {
     return new Error(String(e?.message ?? e));
   }
@@ -33,7 +47,7 @@ export function read_stdin() {
 
 export function read_file(path) {
   try {
-    return new Ok(fs.readFileSync(path, "utf8"));
+    return decode_text(fs.readFileSync(path), path);
   } catch (e) {
     return new Error(e?.code === "ENOENT" ? `no such file: ${path}` : String(e?.message ?? e));
   }
