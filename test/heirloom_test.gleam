@@ -133,6 +133,8 @@ fn guess_at_two(guess: Int) -> Int {
 }
 
 pub fn split_validates_parameters_test() {
+  assert shamir.randomness_needed(5, 3) == 10
+  assert shamir.randomness_needed(5, 0) == 0
   assert shamir.split([1], threshold: 1, shares: 3, random: [])
     == Error(shamir.ThresholdTooSmall)
   assert shamir.split([1], threshold: 4, shares: 3, random: [1, 2, 3])

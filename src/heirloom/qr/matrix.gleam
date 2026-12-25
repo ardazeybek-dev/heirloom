@@ -301,42 +301,34 @@ fn block_penalty(rows: List(List(Bool))) -> Int {
   |> int.multiply(3)
 }
 
-const finder_like_a = [
-  True,
-  False,
-  True,
-  True,
-  True,
-  False,
-  True,
-  False,
-  False,
-  False,
-  False,
-]
+// Dark, light, dark ×3, light, dark, then four light — and its mirror image.
+const finder_like_a = 0b10111010000
 
-const finder_like_b = [
-  False,
-  False,
-  False,
-  False,
-  True,
-  False,
-  True,
-  True,
-  True,
-  False,
-  True,
-]
+const finder_like_b = 0b00001011101
 
 /// Rule 3: a 1:1:3:1:1 finder look-alike with four light modules on one side
-/// (the quiet zone counts as light): 40 each.
+/// (the quiet zone counts as light): 40 each. The last eleven modules are kept
+/// as the bits of one number, which is far cheaper than comparing lists.
 fn finder_penalty(line: List(Bool)) -> Int {
   let quiet = list.repeat(False, 4)
-  list.flatten([quiet, line, quiet])
-  |> list.window(11)
-  |> list.count(fn(w) { w == finder_like_a || w == finder_like_b })
-  |> int.multiply(40)
+  finder_loop(list.append(line, quiet), 0, 0) * 40
+}
+
+fn finder_loop(line: List(Bool), last: Int, count: Int) -> Int {
+  case line {
+    [] -> count
+    [dark, ..rest] -> {
+      let bit = case dark {
+        True -> 1
+        False -> 0
+      }
+      let last = int.bitwise_and(last * 2, 0x7FF) + bit
+      case last == finder_like_a || last == finder_like_b {
+        True -> finder_loop(rest, last, count + 1)
+        False -> finder_loop(rest, last, count)
+      }
+    }
+  }
 }
 
 /// Rule 4: 10 points for every 5 % the dark share deviates from 50 %.

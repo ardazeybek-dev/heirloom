@@ -183,11 +183,19 @@ fn distribution_html(cards: List(Share), sheet: Sheet) -> String {
 }
 
 pub fn sheet_html(cards: List(Share), sheet: Sheet) -> String {
+  sheet_page(cards, list.map(cards, card_html(_, sheet)), sheet)
+}
+
+/// The same page from cards that `card_html` has already rendered.
+pub fn sheet_page(
+  cards: List(Share),
+  cards_html: List(String),
+  sheet: Sheet,
+) -> String {
   let page = case sheet.paper {
     A4 -> "A4"
     Letter -> "letter"
   }
-  let cards_html = cards |> list.map(card_html(_, sheet)) |> string.concat
   string.concat([
     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
@@ -199,7 +207,7 @@ pub fn sheet_html(cards: List(Share), sheet: Sheet) -> String {
     "</style></head><body>",
     "<div class=\"screen-note\">Print this page (Ctrl/⌘ + P). Each card is cut along the dashed line.</div>",
     distribution_html(cards, sheet),
-    cards_html,
+    string.concat(cards_html),
     "</body></html>",
   ])
 }

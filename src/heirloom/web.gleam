@@ -88,12 +88,13 @@ pub fn split(
       ecl: ecl,
     )
   let assert [first, ..] = cards
+  let cards_html = list.map(cards, card.card_html(_, sheet))
   let qr_version = case qr.encode(share.to_compact(first), ecl) {
     Ok(code) -> int.to_string(code.version) <> "-" <> tables.ecl_name(code.ecl)
     Error(_) -> "—"
   }
   Ok(SplitView(
-    cards: list.map(cards, fn(c) {
+    cards: list.map2(cards, cards_html, fn(c, html) {
       CardView(
         index: c.index,
         total: c.total,
@@ -101,10 +102,10 @@ pub fn split(
         fingerprint: share.fingerprint(c),
         compact: share.to_compact(c),
         rows: string.join(share.to_rows(c), "\n"),
-        html: card.card_html(c, sheet),
+        html: html,
       )
     }),
-    sheet_html: card.sheet_html(cards, sheet),
+    sheet_html: card.sheet_page(cards, cards_html, sheet),
     fingerprint: share.fingerprint(first),
     qr_version: qr_version,
     share_bytes: list.length(share.to_bytes(first)),

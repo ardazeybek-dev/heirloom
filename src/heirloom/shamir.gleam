@@ -41,7 +41,7 @@ pub type CombineError {
 
 /// How many random bytes `split` consumes.
 pub fn randomness_needed(secret_length: Int, threshold: Int) -> Int {
-  secret_length * { threshold - 1 }
+  secret_length * int.max(threshold - 1, 0)
 }
 
 /// Splits `secret` into `shares` points, any `threshold` of which recover it.
