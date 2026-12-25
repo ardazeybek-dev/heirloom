@@ -10,8 +10,10 @@
 //// points can be used to detect — and, while fewer than (m − k + 1) / 2 are
 //// wrong, to pinpoint — damaged or forged shares. See `audit`.
 
+import gleam/bool
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import heirloom/gf256
 
@@ -108,16 +110,18 @@ pub fn interpolate_at(
   let weights =
     list.map(xs, fn(xi) {
       // Lagrange basis l_i(x) = Π_{j≠i} (x − x_j) / (x_i − x_j).
-      list.fold(xs, 1, fn(acc, xj) {
-        case xj == xi {
-          True -> acc
-          False -> {
-            let assert Ok(term) =
-              gf256.div(gf256.sub(x, xj), gf256.sub(xi, xj), poly)
-            gf256.mul(acc, term, poly)
+      let #(top, bottom) =
+        list.fold(xs, #(1, 1), fn(acc, xj) {
+          case xj == xi {
+            True -> acc
+            False -> #(
+              gf256.mul(acc.0, gf256.sub(x, xj), poly),
+              gf256.mul(acc.1, gf256.sub(xi, xj), poly),
+            )
           }
-        }
-      })
+        })
+      let assert Ok(weight) = gf256.div(top, bottom, poly)
+      weight
     })
   let assert [first, ..] = points
   let zero = list.map(first.ys, fn(_) { 0 })
@@ -168,47 +172,45 @@ pub type Audit {
   )
 }
 
-/// Upper bound on the number of k-subsets `audit` will try.
+/// The most k-subsets `audit` will try when decoding fails.
 pub const audit_subset_limit = 5000
 
 /// Recovers the secret from `points` using the known `threshold`, and checks
 /// every extra share against the result.
 ///
-/// Each k-subset defines a candidate polynomial; the candidate passing
-/// through the most shares wins. With b bad shares among m, a subset of good
-/// shares agrees with m − b points, while any polynomial through a bad share
-/// agrees with at most k − 1 + b, so the winner is correct whenever
-/// b ≤ (m − k) / 2. The search stops at the first candidate that explains
-/// every share — the normal case costs one interpolation.
+/// Up to (m − k) / 2 bad shares among m are always found, however large the
+/// set is: see `locate`. With more bad shares than that nothing is certain,
+/// but a small set can still be searched. Each k-subset then defines a
+/// candidate polynomial, and the one passing through the most shares wins. A
+/// tie is reported as ambiguous.
 pub fn audit(
   points: List(Point),
   threshold k: Int,
 ) -> Result(Audit, CombineError) {
   use _ <- result.try(validate(points))
   let m = list.length(points)
-  case m < k {
-    True -> Error(NoShares)
-    False -> {
-      let subsets = case m == k {
-        True -> [points]
-        False -> list.take(list.combinations(points, k), audit_subset_limit)
+  let tolerates = { m - k } / 2
+  use <- bool.guard(m < k, Error(NoShares))
+  let good = drop_bad(points, k) |> result.unwrap([])
+  let #(best, ambiguous) = case list.length(good) >= m - tolerates {
+    True -> #(good, False)
+    False ->
+      case binomial_at_most(m, int.min(k, m - k), audit_subset_limit) {
+        True -> {
+          let subsets = list.combinations(points, k)
+          let #(best, _, tie) = search(subsets, points, m, #([], -1, False))
+          #(best, tie)
+        }
+        False -> #(points, True)
       }
-      let #(best, _, tie) = search(subsets, points, m, #([], -1, False))
-      let consistent = list.map(best, fn(p) { p.x })
-      let suspicious =
-        points
-        |> list.filter(fn(p) { !list.contains(consistent, p.x) })
-        |> list.map(fn(p) { p.x })
-      let assert Ok(secret) = combine(list.take(best, k))
-      Ok(Audit(
-        secret: secret,
-        consistent: consistent,
-        suspicious: suspicious,
-        tolerates: { m - k } / 2,
-        ambiguous: tie,
-      ))
-    }
   }
+  let consistent = list.map(best, fn(p) { p.x })
+  let suspicious =
+    points
+    |> list.map(fn(p) { p.x })
+    |> list.filter(fn(x) { !list.contains(consistent, x) })
+  use secret <- result.try(combine(list.take(best, k)))
+  Ok(Audit(secret:, consistent:, suspicious:, tolerates:, ambiguous:))
 }
 
 /// Returns the agreeing points of the best candidate, their count and whether
@@ -247,4 +249,147 @@ fn search(
 
 fn same_xs(a: List(Point), b: List(Point)) -> Bool {
   list.map(a, fn(p) { p.x }) == list.map(b, fn(p) { p.x })
+}
+
+/// Whether "n choose r" is at most `limit`, for r ≤ n / 2.
+fn binomial_at_most(n: Int, r: Int, limit: Int) -> Bool {
+  binomial_loop(n, r, limit, 0, 1)
+}
+
+fn binomial_loop(n: Int, r: Int, limit: Int, i: Int, value: Int) -> Bool {
+  case value > limit, i >= r {
+    True, _ -> False
+    _, True -> True
+    _, _ -> binomial_loop(n, r, limit, i + 1, value * { n - i } / { i + 1 })
+  }
+}
+
+/// Removes bad shares until the rest lie on one polynomial per byte.
+fn drop_bad(points: List(Point), k: Int) -> Result(List(Point), Nil) {
+  let #(base, extra) = list.split(points, k)
+  case first_mismatch(base, extra) {
+    None -> Ok(points)
+    Some(column) -> {
+      let at_column =
+        list.map(points, fn(p) {
+          Point(p.x, p.ys |> list.drop(column) |> list.take(1))
+        })
+      use bad <- result.try(locate(at_column, k))
+      points
+      |> list.filter(fn(p) { !list.contains(bad, p.x) })
+      |> drop_bad(k)
+    }
+  }
+}
+
+/// The first byte position where a share in `extra` is off the polynomial
+/// through `base`.
+fn first_mismatch(base: List(Point), extra: List(Point)) -> Option(Int) {
+  case extra {
+    [] -> None
+    [p, ..rest] ->
+      case interpolate_at(base, p.x) {
+        Ok(ys) if ys == p.ys -> first_mismatch(base, rest)
+        Ok(ys) ->
+          list.zip(ys, p.ys)
+          |> list.take_while(fn(pair) { pair.0 == pair.1 })
+          |> list.length
+          |> Some
+        Error(_) -> None
+      }
+  }
+}
+
+/// Berlekamp–Welch: finds the wrong shares of a single byte.
+///
+/// Let E be a polynomial that is zero at every wrong x, with degree e and
+/// leading coefficient 1, and let Q = P·E, where P is the wanted polynomial.
+/// Then Q(x) = y·E(x) holds for every share, right or wrong, and is linear in
+/// the unknown coefficients of Q and E. Wherever the solution has E(x) ≠ 0 the
+/// share is right, which leaves enough of them to interpolate P.
+fn locate(points: List(Point), k: Int) -> Result(List(Int), Nil) {
+  let e = { list.length(points) - k } / 2
+  let rows =
+    list.map(points, fn(p) {
+      let powers = powers(p.x, e + k, 1, [])
+      let y = p.ys |> list.first |> result.unwrap(0)
+      let times_y = list.map(list.take(powers, e + 1), gf256.mul(_, y, poly))
+      list.append(powers, times_y)
+    })
+  use solution <- result.try(solve(rows, e + k + e))
+  let e_poly = list.append(list.drop(solution, e + k), [1])
+  let right =
+    points
+    |> list.filter(fn(p) { gf256.eval_poly(e_poly, p.x, poly) != 0 })
+    |> list.take(k)
+  let bad =
+    points
+    |> list.filter(fn(p) { interpolate_at(right, p.x) != Ok(p.ys) })
+    |> list.map(fn(p) { p.x })
+  case list.length(right) == k && bad != [] && list.length(bad) <= e {
+    True -> Ok(bad)
+    False -> Error(Nil)
+  }
+}
+
+/// [1, x, x², …], `count` of them.
+fn powers(x: Int, count: Int, value: Int, acc: List(Int)) -> List(Int) {
+  case count {
+    0 -> list.reverse(acc)
+    _ -> powers(x, count - 1, gf256.mul(value, x, poly), [value, ..acc])
+  }
+}
+
+/// Solves a linear system over GF(2^8) by Gaussian elimination. Each row holds
+/// `unknowns` coefficients and the right-hand side. Unknowns the system leaves
+/// open are set to zero.
+fn solve(rows: List(List(Int)), unknowns: Int) -> Result(List(Int), Nil) {
+  case unknowns {
+    0 ->
+      case list.all(rows, fn(row) { row == [0] }) {
+        True -> Ok([])
+        False -> Error(Nil)
+      }
+    _ -> {
+      let #(zero, others) = list.partition(rows, starts_with_zero)
+      case others {
+        [] -> {
+          use later <- result.map(solve(list.map(rows, tail), unknowns - 1))
+          [0, ..later]
+        }
+        [pivot, ..others] -> {
+          let assert Ok(scale) = gf256.inverse(head(pivot), poly)
+          let pivot = list.map(tail(pivot), gf256.mul(_, scale, poly))
+          let reduced =
+            list.map(others, fn(row) {
+              let factor = head(row)
+              list.map2(tail(row), pivot, fn(a, b) {
+                gf256.sub(a, gf256.mul(b, factor, poly))
+              })
+            })
+          let rows = list.append(list.map(zero, tail), reduced)
+          use later <- result.map(solve(rows, unknowns - 1))
+          // pivot · [later, 1] = 0, solved for this unknown.
+          let value =
+            list.map2(pivot, list.append(later, [1]), fn(a, b) {
+              gf256.mul(a, b, poly)
+            })
+            |> list.fold(0, gf256.add)
+          [value, ..later]
+        }
+      }
+    }
+  }
+}
+
+fn starts_with_zero(row: List(Int)) -> Bool {
+  head(row) == 0
+}
+
+fn head(row: List(Int)) -> Int {
+  row |> list.first |> result.unwrap(0)
+}
+
+fn tail(row: List(Int)) -> List(Int) {
+  list.drop(row, 1)
 }

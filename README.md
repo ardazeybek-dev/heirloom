@@ -113,7 +113,7 @@ The secret itself is never read from the environment — keep it out of `.env` f
 2. For every byte *s*, a random polynomial *f(x) = s + a₁x + … + aₖ₋₁xᵏ⁻¹* is drawn over GF(2⁸) using the browser's or Node's CSPRNG. Card *i* stores *f(i)* for every byte.
 3. Any K cards determine the polynomials by Lagrange interpolation, and *f(0)* is the secret. With K − 1 cards, every value of *f(0)* is equally consistent — the missing information simply is not there.
 4. Each card is serialised with a header and CRC-32, encoded in Crockford Base32, and rendered both as a QR code (alphanumeric mode, 5.5 bits per character) and as numbered rows with check symbols.
-5. When more than K cards are presented, each K-subset proposes a polynomial; the one agreeing with the most cards wins. With *b* bad cards among *m*, the honest polynomial wins whenever *b ≤ (m − K) / 2*, and the bad cards are named.
+5. When more than K cards are presented, the spare ones are used to find mistakes with Berlekamp–Welch decoding. With *b* bad cards among *m*, the secret is recovered and the bad cards are named whenever *b ≤ (m − K) / 2*, however large the set is.
 
 ## Security model
 

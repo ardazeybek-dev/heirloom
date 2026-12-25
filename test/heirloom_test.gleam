@@ -180,6 +180,81 @@ pub fn audit_flags_ambiguity_test() {
   assert audit.ambiguous
 }
 
+/// Adds a different non-zero byte pattern to every share listed in `bad`.
+fn damage(points: List(shamir.Point), bad: List(Int)) -> List(shamir.Point) {
+  list.map(points, fn(p) {
+    case list.contains(bad, p.x) {
+      True ->
+        shamir.Point(
+          p.x,
+          list.index_map(p.ys, fn(y, i) {
+            gf256.add(y, { p.x * 7 + i * 13 } % 255 + 1)
+          }),
+        )
+      False -> p
+    }
+  })
+}
+
+fn split_text(text: String, k: Int, n: Int) -> List(shamir.Point) {
+  let data = bytes.from_string(text)
+  let random = pseudo_random(5, shamir.randomness_needed(list.length(data), k))
+  let assert Ok(points) = shamir.split(data, threshold: k, shares: n, random:)
+  points
+}
+
+pub fn audit_of_a_large_set_test() {
+  // 12 of 25 has 5.2 million subsets: trying them all runs out of memory.
+  let points = split_text("vault key", 12, 25)
+  let assert Ok(audit) = shamir.audit(points, threshold: 12)
+  assert audit.secret == bytes.from_string("vault key")
+  assert audit.suspicious == []
+  assert !audit.ambiguous
+}
+
+pub fn audit_of_a_large_set_pinpoints_every_bad_share_test() {
+  // Six is the most that 25 − 12 spare shares can always pinpoint. The bad
+  // ones come first, so the first twelve shares never agree.
+  let bad = [1, 2, 3, 5, 8, 25]
+  let points = split_text("vault key", 12, 25) |> damage(bad)
+  let assert Ok(audit) = shamir.audit(points, threshold: 12)
+  assert audit.secret == bytes.from_string("vault key")
+  assert audit.suspicious == bad
+  assert !audit.ambiguous
+}
+
+pub fn audit_of_a_large_set_with_one_wrong_byte_per_share_test() {
+  // Each bad share is wrong in a byte of its own.
+  let points =
+    split_text("vault key", 12, 25)
+    |> list.map(fn(p) {
+      case p.x <= 4 {
+        True ->
+          shamir.Point(
+            p.x,
+            list.index_map(p.ys, fn(y, i) {
+              case i == p.x {
+                True -> gf256.add(y, 1)
+                False -> y
+              }
+            }),
+          )
+        False -> p
+      }
+    })
+  let assert Ok(audit) = shamir.audit(points, threshold: 12)
+  assert audit.secret == bytes.from_string("vault key")
+  assert audit.suspicious == [1, 2, 3, 4]
+  assert !audit.ambiguous
+}
+
+pub fn audit_of_a_large_set_with_too_many_bad_shares_test() {
+  let bad = [1, 3, 4, 7, 9, 10, 12, 15, 18]
+  let points = split_text("vault key", 12, 25) |> damage(bad)
+  let assert Ok(audit) = shamir.audit(points, threshold: 12)
+  assert audit.ambiguous
+}
+
 fn unwrap(r: Result(Int, Nil)) -> Int {
   let assert Ok(v) = r
   v

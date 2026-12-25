@@ -70,6 +70,7 @@ swap of two different adjacent symbols within a row.
 3. CRC-32 — catches remaining damage.
 4. Header sanity: version 1, K ≥ 2, 1 ≤ *x* ≤ N, K ≤ N.
 5. All cards share one set id and threshold; duplicates of the same index must be identical.
-6. With more than K cards, each K-subset's polynomial is checked against the rest; the polynomial
-   agreeing with the most cards is used and disagreeing cards are reported.
+6. With more than K cards, the extra ones reveal mistakes (the shares of a byte are a Reed–Solomon
+   codeword). Among M cards, up to ⌊(M − K) / 2⌋ wrong ones can always be identified, for example with
+   Berlekamp–Welch decoding. Leave them out and combine K of the others.
 7. The plaintext framing must be well-formed (kind 0/1, length within bounds, zero padding).
